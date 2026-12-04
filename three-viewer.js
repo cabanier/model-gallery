@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -30,7 +31,12 @@ function disposeModel(root) {
   images.forEach((image) => image?.close?.());
 }
 
-export function createThreeViewer(host) {
+function disposeAsset(asset) {
+  if (asset.isBufferGeometry) asset.dispose();
+  else asset.scenes.forEach(disposeModel);
+}
+
+export function createThreeViewer(host, { format = 'glb' } = {}) {
   const scene = new THREE.Scene();
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -62,9 +68,12 @@ export function createThreeViewer(host) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
 
-  const draco = new DRACOLoader().setDecoderPath('./vendor/three/examples/jsm/libs/draco/gltf/');
-  const ktx2 = new KTX2Loader().setTranscoderPath('./vendor/three/examples/jsm/libs/basis/').detectSupport(renderer);
-  const loader = new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
+  const draco = format === 'stl' ? null
+    : new DRACOLoader().setDecoderPath('./vendor/three/examples/jsm/libs/draco/gltf/');
+  const ktx2 = format === 'stl' ? null
+    : new KTX2Loader().setTranscoderPath('./vendor/three/examples/jsm/libs/basis/').detectSupport(renderer);
+  const loader = format === 'stl' ? new STLLoader()
+    : new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
   let currentModel = null;
   let mixer = null;
   let request = 0;
@@ -116,14 +125,31 @@ export function createThreeViewer(host) {
         disposeModel(currentModel);
         currentModel = null;
       }
-      const [gltf] = await Promise.all([loader.loadAsync(url), environmentReady]);
+      const [asset] = await Promise.all([loader.loadAsync(url), environmentReady]);
       if (id !== request) {
-        gltf.scenes.forEach(disposeModel);
+        disposeAsset(asset);
         return;
       }
       if (environmentError) {
-        gltf.scenes.forEach(disposeModel);
+        disposeAsset(asset);
         throw new Error('The environment map could not be loaded.', { cause: environmentError });
+      }
+      let gltf = asset;
+      if (format === 'stl') {
+        // STL has no standard material. Keep the original triangles and derive
+        // face normals so files with zero facet normals are lit correctly.
+        asset.computeVertexNormals();
+        const opacity = asset.hasColors ? asset.alpha : 1;
+        const material = new THREE.MeshStandardMaterial({
+          color: asset.hasColors ? 0xffffff : 0xcbd2cc,
+          roughness: 0.6,
+          metalness: 0,
+          side: THREE.DoubleSide,
+          vertexColors: Boolean(asset.hasColors),
+          opacity,
+          transparent: opacity < 1,
+        });
+        gltf = { scene: new THREE.Mesh(asset, material), animations: [] };
       }
       currentModel = gltf.scene;
       currentModel.updateMatrixWorld(true);
@@ -161,8 +187,8 @@ export function createThreeViewer(host) {
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
       controls.dispose();
-      draco.dispose();
-      ktx2.dispose();
+      draco?.dispose();
+      ktx2?.dispose();
       mixer?.stopAllAction();
       if (currentModel) disposeModel(currentModel);
       environmentTarget?.dispose();

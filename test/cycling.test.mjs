@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const models = JSON.parse(await readFile(new URL('../models.json', import.meta.url), 'utf8'));
+const stlModels = JSON.parse(await readFile(new URL('../stl-models.json', import.meta.url), 'utf8'));
 const appSource = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 const initialIndex = models.findIndex((model) => model.name === 'Robot Expressive');
 
@@ -63,14 +64,18 @@ class Element {
   replaceChildren(...children) { this.children = children; }
 }
 
-async function gallery(failures = {}) {
+async function gallery(failures = {}, collection = models, format = 'glb') {
   const clock = new Clock();
   const elements = new Map();
   const loads = [];
   const warnings = [];
+  const manifestRequests = [];
+  const viewerOptions = [];
+  const urls = [];
   const document = new Element();
   const window = new Element();
   document.hidden = false;
+  document.documentElement = { dataset: { format } };
   document.baseURI = 'http://localhost:8000/';
   document.querySelector = (selector) => {
     if (!elements.has(selector)) elements.set(selector, new Element());
@@ -83,7 +88,7 @@ async function gallery(failures = {}) {
     }
     set environmentMap(value) { this.environmentMapReady = clock.delay(10); }
   }
-  document.createElement = () => new Model();
+  document.createElement = () => failures.nativeUnavailable ? new Element() : new Model();
   const nativeHost = document.querySelector('#native-host');
   nativeHost.replaceChildren = (element) => {
     if (failures.nativeAttach?.(element.getAttribute('aria-label'))) {
@@ -94,8 +99,9 @@ async function gallery(failures = {}) {
   let threeName;
   const three = {
     load(url) {
-      threeName = models.find((model) => url.endsWith(model.url)).name;
+      threeName = collection.find((model) => url.endsWith(model.url)).name;
       loads.push(threeName);
+      urls.push(url);
       if (failures.threeLoad?.(threeName)) throw new Error('Three.js load failed');
       return failures.threeHang?.(threeName) ? new Promise(() => {}) : clock.delay(10);
     },
@@ -112,7 +118,10 @@ async function gallery(failures = {}) {
     setTimeout: clock.set, clearTimeout: clock.clear,
     requestAnimationFrame: (callback) => clock.set(() => callback(clock.now), 25),
     cancelAnimationFrame: clock.clear,
-    fetch: async () => ({ ok: true, json: async () => models }),
+    fetch: async (url) => {
+      manifestRequests.push(url);
+      return { ok: true, json: async () => collection };
+    },
   });
   function module(exports) {
     return new vm.SyntheticModule(Object.keys(exports), function () {
@@ -120,7 +129,10 @@ async function gallery(failures = {}) {
     }, { context });
   }
   const dependencies = {
-    './three-viewer.js': module({ createThreeViewer: () => three }),
+    './three-viewer.js': module({ createThreeViewer: (host, options) => {
+      viewerOptions.push(options);
+      return three;
+    } }),
     './environment.js': module({ environmentMapURL: 'http://localhost:8000/environment/test.jpg' }),
     './native-rotation.js': module({
       createNativeRotation: (element) => {
@@ -143,7 +155,7 @@ async function gallery(failures = {}) {
   const select = document.querySelector('#model-select');
   const cycle = document.querySelector('#auto-cycle');
   return {
-    clock, loads, warnings, document, select,
+    clock, loads, warnings, document, select, manifestRequests, viewerOptions, urls,
     enable(value = true) { cycle.checked = value; cycle.dispatch('change'); },
     choose(index) { select.value = String(index); select.dispatch('change'); },
   };
@@ -239,4 +251,34 @@ test('returning to a suspended tab advances once without duplicating the old tim
   await app.clock.advance(10);
   assert.equal(app.loads.length, 2);
   assert.equal(app.select.value, String((initialIndex + 1) % models.length));
+});
+
+test('STL selection configures the viewer and loads the same original file in both views', async () => {
+  const app = await gallery({}, stlModels, 'stl');
+  await app.clock.advance(10);
+  assert.deepEqual(app.manifestRequests, ['./stl-models.json']);
+  assert.equal(app.viewerOptions[0].format, 'stl');
+  assert.equal(app.loads[0], '3DBenchy');
+  assert.equal(app.document.querySelector('#native-host').children[0].getAttribute('src'), app.urls[0]);
+  assert.match(app.document.querySelector('#model-details').textContent, /225,706 triangles/);
+  assert.equal(app.document.querySelector('#model-license').textContent, 'CC0 1.0');
+
+  app.choose(stlModels.findIndex((model) => model.name === 'Unit cube'));
+  await app.clock.advance(10);
+  assert.equal(app.loads[1], 'Unit cube');
+  assert.equal(app.document.querySelector('#native-host').children[0].getAttribute('src'), app.urls[1]);
+});
+
+test('cycles all 24 STLs repeatedly when native model support is unavailable', async () => {
+  const app = await gallery({ nativeUnavailable: true }, stlModels, 'stl');
+  app.enable();
+  await app.clock.advance(10);
+  assert.match(app.document.querySelector('#native-status').textContent, /Native <model> is unavailable/);
+  assert.match(app.document.querySelector('#three-status').textContent, /Ready/);
+  await app.clock.advance(2 * stlModels.length * 5010);
+  assert.equal(app.loads.length, 2 * stlModels.length + 1);
+  const start = stlModels.findIndex((model) => model.name === '3DBenchy');
+  for (let i = 0; i < app.loads.length; i++) {
+    assert.equal(app.loads[i], stlModels[(start + i) % stlModels.length].name);
+  }
 });

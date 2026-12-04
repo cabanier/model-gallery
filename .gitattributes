@@ -1,0 +1,3 @@
+# Preserve original STL bytes and avoid text diffs for geometry assets.
+models/stl/**/*.stl binary
+models/stl/**/*.STL binary

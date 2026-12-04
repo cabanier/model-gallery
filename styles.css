@@ -11,6 +11,10 @@
 body { margin: 0; }
 main { width: min(1320px, 100%); margin: 0 auto; padding: 48px 32px 24px; }
 header { margin-bottom: 32px; }
+.gallery-nav { display: flex; gap: 8px; margin-bottom: 24px; }
+.gallery-nav a { padding: 8px 14px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 13px; text-decoration: none; }
+.gallery-nav a[aria-current="page"] { color: var(--accent); border-color: #b8d4c8; background: #eaf3ee; font-weight: 600; }
+a:focus-visible { outline: 3px solid #a5d4c2; outline-offset: 3px; }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .16em; color: var(--accent); }
 h1 { margin: 12px 0 8px; font-size: clamp(32px, 5vw, 44px); font-weight: 650; letter-spacing: -.05em; }
 h1 span { color: var(--accent); }
@@ -46,6 +50,8 @@ footer { display: flex; align-items: flex-start; justify-content: space-between;
 .asset-details { min-width: 0; }
 .asset-details strong { display: block; font-size: 14px; font-weight: 600; }
 .asset-details span { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.asset-links { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 10px; font-size: 12px; }
+.asset-links a { color: var(--accent); text-underline-offset: 3px; }
 .cycle-details { display: flex; gap: 20px; white-space: nowrap; font-size: 12px; color: var(--muted); }
 #cycle-status { color: var(--accent); }
 .progress-track { height: 3px; background: #e5ece8; border-radius: 4px; overflow: hidden; }

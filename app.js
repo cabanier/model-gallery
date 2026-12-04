@@ -4,6 +4,8 @@ import { createNativeRotation } from './native-rotation.js';
 
 const DISPLAY_MS = 5000;
 const LOAD_TIMEOUT_MS = 10000;
+const format = document.documentElement?.dataset?.format || 'glb';
+const fileType = format.toUpperCase();
 const select = document.querySelector('#model-select');
 const autoCycle = document.querySelector('#auto-cycle');
 const cycleStatus = document.querySelector('#cycle-status');
@@ -29,7 +31,7 @@ let viewer = null;
 let viewerError = '';
 
 try {
-  viewer = createThreeViewer(document.querySelector('#three-host'));
+  viewer = createThreeViewer(document.querySelector('#three-host'), { format });
 } catch (error) {
   viewerError = 'Three.js could not start. WebGL 2 is required.';
   console.error(error);
@@ -155,7 +157,7 @@ function loadNative(url) {
     return Promise.reject(new Error('Native <model> is unavailable. Use a browser with model support enabled.'));
   }
   return new Promise((resolve, reject) => {
-    element.addEventListener('error', () => reject(new Error('The browser could not display this GLB.')), { once: true });
+    element.addEventListener('error', () => reject(new Error(`The browser could not display this ${fileType}.`)), { once: true });
     element.setAttribute('src', url);
     element.environmentMap = environmentMapURL;
     const ready = element.ready;
@@ -184,7 +186,21 @@ function showModel(index) {
   const url = new URL(asset.url, document.baseURI).href;
   select.value = String(index);
   document.querySelector('#model-name').textContent = asset.name;
-  document.querySelector('#model-details').textContent = `${asset.path} · ${(asset.bytes / 1024 / 1024).toFixed(2)} MB`;
+  const size = asset.bytes < 1024 * 1024
+    ? `${(asset.bytes / 1024).toFixed(1)} KB`
+    : `${(asset.bytes / 1024 / 1024).toFixed(2)} MB`;
+  document.querySelector('#model-details').textContent = format === 'stl'
+    ? `${asset.encoding} STL · ${asset.triangles.toLocaleString()} triangles · ${asset.complexity} complexity · ${size}`
+    : `${asset.path} · ${(asset.bytes / 1024 / 1024).toFixed(2)} MB`;
+  const sourceLink = document.querySelector('#model-source');
+  if (sourceLink) sourceLink.href = asset.source;
+  const downloadLink = document.querySelector('#model-download');
+  if (downloadLink) downloadLink.href = url;
+  const licenseLink = document.querySelector('#model-license');
+  if (licenseLink) {
+    licenseLink.textContent = asset.license;
+    licenseLink.href = asset.licenseUrl;
+  }
   document.querySelector('#model-count').textContent = `${index + 1} / ${models.length}`;
   setPanel('native', 'loading', 'Loading model…');
   setPanel('three', 'loading', 'Loading model…');
@@ -214,7 +230,7 @@ function showModel(index) {
     Promise.resolve().then(load).then(
       (value) => finish('ready', 'Ready', value),
       (error) => finish('error', name === 'native'
-        ? (error.message || 'The browser could not display this GLB.')
+        ? (error.message || `The browser could not display this ${fileType}.`)
         : (viewerError || 'Three.js could not load the model or its environment map. Try another model.')),
     );
   }
@@ -236,14 +252,18 @@ window.addEventListener('pagehide', (event) => {
 });
 
 try {
-  const response = await fetch('./models.json');
+  const response = await fetch(format === 'stl' ? './stl-models.json' : './models.json');
   if (!response.ok) throw new Error(`Collection request failed (${response.status}).`);
   models = await response.json();
   if (!models.length) throw new Error('The model collection is empty.');
-  select.replaceChildren(...models.map((model, index) => new Option(model.name, String(index))));
+  select.replaceChildren(...models.map((model, index) => new Option(
+    format === 'stl' ? `${model.name} · ${model.triangles.toLocaleString()} triangles` : model.name,
+    String(index),
+  )));
   select.disabled = false;
   autoCycle.disabled = false;
-  const initialIndex = models.findIndex((model) => model.path === 'RobotExpressive/RobotExpressive.glb');
+  const initialPath = format === 'stl' ? '3dbenchy/3DBenchy.stl' : 'RobotExpressive/RobotExpressive.glb';
+  const initialIndex = models.findIndex((model) => model.path === initialPath);
   showModel(Math.max(initialIndex, 0));
 } catch (error) {
   setPanel('native', 'error', 'Could not load the collection. Serve this folder over HTTP.');
